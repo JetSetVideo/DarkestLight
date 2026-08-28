@@ -9,9 +9,7 @@
 //
 // Moving a river must not permanently scar the map, so every cell the channel
 // lowers is recorded with its original height and restored before re-carving.
-import { SEG, WORLD_SIZE, WATER_Y } from '../world.js';
-
-const V = SEG + 1;
+import { gridOf, WATER_Y } from '../world.js';
 
 export class River {
   /**
@@ -49,6 +47,7 @@ export class River {
    */
   carve(terrain) {
     this.restore(terrain);
+    const { SEG, WORLD_SIZE, V } = gridOf(terrain);
     const r = this.width / (WORLD_SIZE / SEG);
     const pos = terrain.geo.attributes.position;
 
@@ -130,6 +129,7 @@ export class RiverSystem {
    * runtime river sits in the generated valley instead of cutting across it.
    */
   addGeneratedRiver() {
+    const { WORLD_SIZE } = gridOf(this.terrain);
     const pts = [];
     const half = WORLD_SIZE / 2;
     for (let z = -half + 6; z <= half - 6; z += 12) {

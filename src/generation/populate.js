@@ -10,15 +10,17 @@ import { FLORA, FLORA_PLACE, TRIBE, FAUNA, HEARTH } from '../data/generation.js'
 
 function pickHearth(game, sideSign, pvp) {
   const H = HEARTH;
+  const W = game.terrain.worldSize || WORLD_SIZE;
+  const scale = W / 160;
   for (let t = 0; t < H.siteTries; t++) {
-    const x = pvp ? sideSign * (H.siteOffPvp + game.rng() * H.siteSpreadPvp) : (game.rng() - 0.5) * H.siteSpreadSolo;
-    const z = (game.rng() - 0.5) * (pvp ? H.siteZPvp : H.siteZSolo);
+    const x = pvp ? sideSign * (H.siteOffPvp * scale + game.rng() * H.siteSpreadPvp * scale) : (game.rng() - 0.5) * H.siteSpreadSolo * scale;
+    const z = (game.rng() - 0.5) * (pvp ? H.siteZPvp : H.siteZSolo) * scale;
     const h = game.terrain.getHeight(x, z);
     if (h > WATER_Y + H.siteMinH && h < H.siteMaxH && game.terrain.maxSlope(x, z, H.siteSlopeR) < H.siteSlope) {
       return new THREE.Vector3(x, h, z);
     }
   }
-  return new THREE.Vector3(sideSign * (pvp ? H.fallbackPvp : H.fallbackSolo), 2, 0);
+  return new THREE.Vector3(sideSign * (pvp ? H.fallbackPvp : H.fallbackSolo) * scale, 2, 0);
 }
 
 function nearFresh(terrain, x, z) {
@@ -42,6 +44,8 @@ function pickKind(ctx, h, fresh, rng) {
 
 function placeFlora(game, sides, inPad) {
   const P = FLORA_PLACE;
+  const W = game.terrain.worldSize || WORLD_SIZE;
+  const floraMul = game.match?.floraMul ?? 1;
   const treeOf = (kind) => game.resources.filter(r => r.kind === 'tree' && r.mesh?.userData?.kind === kind);
   const nearKind = (kind, x, z, r) => treeOf(kind).some(t => dist2(t.pos.x, t.pos.z, x, z) < r * r);
 
@@ -59,9 +63,9 @@ function placeFlora(game, sides, inPad) {
     return true;
   };
 
-  for (let t = 0; t < P.tries && game.resources.length < P.cap; t++) {
-    const x = (game.rng() - 0.5) * (WORLD_SIZE - P.margin);
-    const z = (game.rng() - 0.5) * (WORLD_SIZE - P.margin);
+  for (let t = 0; t < Math.round(P.tries * floraMul) && game.resources.length < Math.round(P.cap * floraMul); t++) {
+    const x = (game.rng() - 0.5) * (W - P.margin);
+    const z = (game.rng() - 0.5) * (W - P.margin);
     if (inPad(x, z)) continue;
     const h = game.terrain.getHeight(x, z);
     if (h < WATER_Y + P.minH) continue;
@@ -87,8 +91,8 @@ function placeFlora(game, sides, inPad) {
   for (const [kind, rule] of Object.entries(FLORA)) {
     let guard = 0;
     while (treeOf(kind).length < rule.min && guard++ < P.minFillGuard) {
-      const x = (game.rng() - 0.5) * (WORLD_SIZE - 24);
-      const z = (game.rng() - 0.5) * (WORLD_SIZE - 24);
+      const x = (game.rng() - 0.5) * (W - 24);
+      const z = (game.rng() - 0.5) * (W - 24);
       if (!inPad(x, z)) tryTree(kind, x, z, true);
     }
   }
@@ -101,12 +105,16 @@ function placeFlora(game, sides, inPad) {
 }
 
 function placeFauna(game, sides, pvp) {
+  const W = game.terrain.worldSize || WORLD_SIZE;
+  const faunaMul = game.match?.faunaMul ?? 1;
+  const half = W * 0.82;
   for (const side of sides) {
     const civ = CIVS[game.civOf(side)];
     const sign = side === 'player' ? -1 : 1;
-    for (let i = 0; i < FAUNA.civAnimals; i++) {
+    const nAnim = Math.max(2, Math.round(FAUNA.civAnimals * faunaMul));
+    for (let i = 0; i < nAnim; i++) {
       for (let t = 0; t < 30; t++) {
-        const x = sign * (10 + game.rng() * 55), z = (game.rng() - 0.5) * 130;
+        const x = sign * (10 + game.rng() * half * 0.4), z = (game.rng() - 0.5) * half;
         if (!game.terrain.isWater(x, z)) { game.animals.push(new Animal(game, civ.animal, x, z)); break; }
       }
     }
@@ -157,7 +165,7 @@ function placeFauna(game, sides, pvp) {
 }
 
 export function populateWorld(game) {
-  const pvp = game.mode === 'battle';
+  const pvp = !!game.match?.pvp;
   game.spawnPts = { player: pickHearth(game, -1, pvp), enemy: pvp ? pickHearth(game, 1, pvp) : pickHearth(game, -1, pvp) };
   const sides = pvp ? ['player', 'enemy'] : ['player'];
   const HEARTH_R = TRIBE.hearthR;

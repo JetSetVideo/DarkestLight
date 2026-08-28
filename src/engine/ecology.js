@@ -10,9 +10,8 @@
 // tick would add a second hotspot, so this keeps an *active set* — a cell only
 // simulates while it is out of equilibrium, and retires itself once it settles.
 // A quiet map costs ~nothing per tick.
-import { BIOMES, SEG, WORLD_SIZE, WATER_Y } from '../world.js';
+import { BIOMES, gridOf, WATER_Y } from '../world.js';
 
-const V = SEG + 1;
 const DESERT_ID = BIOMES.desert.id;
 
 // Fertility thresholds. Hysteresis on purpose: a cell must fall well below the
@@ -42,6 +41,7 @@ export class Ecology {
     this.terrain = terrain;
     this.hooks = hooks;
 
+    const { V } = gridOf(terrain);
     const n = V * V;
     // Fertility 0..1. Seeded from the generated humidity so a rainforest starts
     // rich and a dune field starts poor.
@@ -68,6 +68,7 @@ export class Ecology {
 
   /** Cell index for a world position, or -1 when off-map. */
   idxAt(x, z) {
+    const { SEG, WORLD_SIZE, V } = gridOf(this.terrain);
     const i = Math.round((x / WORLD_SIZE + 0.5) * SEG);
     const j = Math.round((z / WORLD_SIZE + 0.5) * SEG);
     if (i < 0 || i > SEG || j < 0 || j > SEG) return -1;
@@ -76,6 +77,7 @@ export class Ecology {
 
   /** Run `fn(k, falloff)` over every cell within `radius` world units. */
   _brush(x, z, radius, fn) {
+    const { SEG, WORLD_SIZE, V } = gridOf(this.terrain);
     const iC = (x / WORLD_SIZE + 0.5) * SEG;
     const jC = (z / WORLD_SIZE + 0.5) * SEG;
     const r = Math.max(1e-3, radius / (WORLD_SIZE / SEG));
@@ -203,6 +205,7 @@ export class Ecology {
 
   /** World-space centre of a cell index. */
   _worldOf(k) {
+    const { SEG, WORLD_SIZE, V } = gridOf(this.terrain);
     const i = k % V;
     const j = (k / V) | 0;
     return [(i / SEG - 0.5) * WORLD_SIZE, (j / SEG - 0.5) * WORLD_SIZE];

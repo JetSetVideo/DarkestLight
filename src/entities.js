@@ -19,6 +19,7 @@ import {
   shouldReturnToFire, SLEEP_SLOT_R2, flockOffset, workPartyYield,
   activeUrge, relationsOf,
 } from './ai/swarm.js';
+import { traitsFor, refreshTraits } from './generation/traits.js';
 
 /**
  * Back-link a mesh tree to its entity for picking (cursor.js walks up parents
@@ -119,6 +120,7 @@ export class Creature {
     this.rebuildMesh(x, z);
     this.walkPhase = game.rng() * 10;
     this._iconT = 0;
+    this.traits = traitsFor('creature', clsKey, game.match);
   }
 
   rebuildMesh(x, z) {
@@ -1338,6 +1340,7 @@ export class Animal {
     this.jumpT = -1;
     this.t = game.rng() * 10;
     this.target = null;
+    this.traits = traitsFor('animal', type, game.match);
   }
   get pos() { return this.mesh.position; }
   update(dt) {
@@ -1614,6 +1617,7 @@ export class Building {
     this.fuel = type === 'campfire' ? 22 : 0;
     this.hearthFuel = type === 'campfire';
     if (type !== 'bridge') game.terrain.stampDirt(x, z, type === 'campfire' ? 6.5 : 4.2, this.constructing ? 0.95 : 0.7);
+    this.traits = traitsFor('building', type, game.match);
   }
   get pos() { return this.mesh.position; }
   /** Wood offered to the hearth becomes burning fuel — not a harvestable pile. */
@@ -1643,6 +1647,7 @@ export class Building {
     if (decayMul > 1 && this.type !== 'campfire') {
       this.hp = Math.max(1, this.hp - dt * 0.15 * (decayMul - 1));
     }
+    refreshTraits(this);
     if (this.type === 'campfire') {
       this.fuel = Math.max(4, this.fuel - dt * (0.22 + (this.game.tribeHealth(this.side) * 0.12)));
       const health = this.game.tribeHealth(this.side);
@@ -1730,6 +1735,11 @@ export class ResourceNode {
     this.mesh.position.set(x, game.terrain.getHeight(x, z), z);
     tagEntity(this.mesh, this);
     game.scene.add(this.mesh);
+    this.traits = traitsFor(kind === 'tree' ? 'tree' : kind, treeKind || kind, game.match);
+    if (this.traits?.profit) {
+      const y = this.yields;
+      if (this.traits.profit[y]) this.amount = this.traits.profit[y];
+    }
     this.grains = kind === 'tree' ? (this.mesh.userData.grains || 6) : 0;
     this.growth = kind === 'tree' ? (sapling ? FLORA_PLACE.saplingGrowth : FLORA_PLACE.adultGrowthMin + game.rng() * 0.45) : 1;
     if (kind === 'tree') {
@@ -1766,6 +1776,7 @@ export class ResourceNode {
       this.mesh.scale.setScalar(this.baseScale * this.growth);
       const wind = this.game.cycles.wind;
       this.mesh.rotation.z = Math.sin(this.game.cycles.time * (1.2 + wind * 2) + this.swayPhase) * FLORA_PLACE.sway * wind;
+      refreshTraits(this);
     }
     if (this.kind === 'bush') {
       const fert = this.game.ecology?.fertilityAt?.(this.pos.x, this.pos.z)

@@ -24,11 +24,76 @@
       <button id="btn-settings" class="mbtn">Settings</button>
     </div>
     <div id="civ-select" class="civ-select hidden">
-      <p class="civ-label">Choose your civilization</p>
-      <label class="seed-row">Map seed
-        <input id="map-seed" type="text" placeholder="blank = a new world" autocomplete="off">
-      </label>
+      <p class="civ-label">Match setup</p>
+      <div class="setup-grid" id="match-setup">
+        <label>Map size
+          <select id="setup-size">
+            <option value="islet">Islet</option>
+            <option value="island" selected>Island</option>
+            <option value="continent">Continent</option>
+          </select>
+        </label>
+        <label>Terrain
+          <select id="setup-terrain">
+            <option value="hexagon">Hexagon</option>
+            <option value="octagon" selected>Octagon</option>
+            <option value="round">Round</option>
+            <option value="disk">Disk</option>
+            <option value="cycle">Cycle</option>
+          </select>
+        </label>
+        <label>Climate
+          <select id="setup-climate">
+            <option value="mixed" selected>Mixed</option>
+            <option value="temperate">Temperate</option>
+            <option value="tropical">Tropical</option>
+            <option value="arctic">Arctic</option>
+            <option value="arid">Arid</option>
+            <option value="volcanic">Volcanic</option>
+          </select>
+        </label>
+        <label id="setup-ai-row">AI rival
+          <select id="setup-ai">
+            <option value="1" selected>Yes — one AI god</option>
+            <option value="0">No — solo</option>
+          </select>
+        </label>
+        <label>Weather
+          <select id="setup-weather">
+            <option value="auto" selected>Seasonal (auto)</option>
+            <option value="sunny">Sunny</option>
+            <option value="cloudy">Cloudy</option>
+            <option value="rain">Rain</option>
+            <option value="storm">Storm</option>
+            <option value="snow">Snow</option>
+            <option value="blizzard">Blizzard</option>
+            <option value="heatwave">Heatwave</option>
+          </select>
+        </label>
+        <label class="setup-check">Lock weather
+          <input type="checkbox" id="setup-lockwx">
+        </label>
+        <label>Day length
+          <input id="setup-daylen" type="range" min="30" max="180" step="10" value="60">
+          <span id="setup-daylen-val">60s</span>
+        </label>
+        <label id="setup-days-row">Days until judgement
+          <input id="setup-days" type="range" min="5" max="40" step="1" value="20">
+          <span id="setup-days-val">20</span>
+        </label>
+        <fieldset id="setup-victory" class="setup-victory">
+          <legend>Victory</legend>
+          <label><input type="checkbox" id="setup-vic-love" checked> Love (convert)</label>
+          <label><input type="checkbox" id="setup-vic-wrath" checked> Wrath (destroy)</label>
+          <label><input type="checkbox" id="setup-vic-judgement" checked> Judgement (score)</label>
+        </fieldset>
+        <label class="seed-row setup-span">Map seed
+          <input id="map-seed" type="text" placeholder="blank = a new world" autocomplete="off">
+        </label>
+      </div>
+      <p class="civ-label">Your civilization</p>
       <div id="civ-list" class="civ-list"></div>
+      <button id="btn-setup-start" class="mbtn">Begin</button>
       <button id="btn-civ-cancel" class="mbtn small">Cancel</button>
     </div>
     <!-- Story mode: mission list + briefing (Phase 6) -->
@@ -138,6 +203,8 @@
     <span id="hud-goal">Be their god</span>
     <span class="hp-sep">·</span>
     <span id="hud-flock" title="Your flock vs the rival">Flock 0 vs 0</span>
+    <span class="hp-sep">·</span>
+    <span id="hud-path" title="The path your people are taking">Path nature</span>
     <span id="hud-love-wrap"><span class="hp-sep">·</span><span id="hud-love" title="Rival devotion toward you — conversions when high">Love 0%</span></span>
     <span class="hp-sep">·</span>
     <span id="hud-quest">—</span>
@@ -150,6 +217,7 @@
     <button class="tool" data-tool="plant" title="Plant a tree (5 ✦) — drag to paint flora">🌱 Plant</button>
     <button class="tool" data-tool="dig" title="Lower terrain — dig rivers">⛏ Dig</button>
     <button class="tool" data-tool="raise" title="Raise terrain">⛰ Raise</button>
+    <button class="tool" data-tool="wreck" title="Destroy a tree, rock or building — tilts the flock toward war">💥 Wreck</button>
     <button class="tool" data-tool="river" title="Divert a watercourse — drag a river onto dead land to restore it">🌊 River</button>
     <button class="tool" data-tool="build" title="Build structures">🏗 Build</button>
   </div>

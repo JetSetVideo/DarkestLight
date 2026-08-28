@@ -10,6 +10,7 @@
 // and no per-image cost. Same output contract either way: {width, height,
 // data: RGBA Uint8ClampedArray, meta}.
 import { mulberry32 } from '../util.js';
+import { getGenContext } from './pipeline.js';
 
 // ---------------------------------------------------------------------------
 // Prompt construction
@@ -51,7 +52,14 @@ export function buildPrompt(spec) {
   const kind = ASSET_KINDS[spec.kind];
   if (!kind) throw new Error(`Unknown asset kind: ${spec.kind}`);
   const subject = kind.template(spec).replace(/\s+/g, ' ').trim();
-  return `${subject}, ${STYLE_SUFFIX}`;
+  const ctx = getGenContext();
+  const extras = [
+    ctx.climate && ctx.climate !== 'mixed' ? `${ctx.climate} climate` : '',
+    ctx.weather && ctx.weather !== 'auto' && ctx.weather !== 'sunny' ? `${ctx.weather} light` : '',
+    ctx.mapSize ? `${ctx.mapSize} scale` : '',
+    ctx.era ? `${ctx.era} age` : '',
+  ].filter(Boolean).join(', ');
+  return extras ? `${subject}, ${extras}, ${STYLE_SUFFIX}` : `${subject}, ${STYLE_SUFFIX}`;
 }
 
 /** Stable cache key for a request — same spec always hits the same asset. */

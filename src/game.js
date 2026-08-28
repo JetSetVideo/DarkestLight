@@ -18,11 +18,13 @@ import { flushUpgrades } from './generation/assetBridge.js';
 import { QuestEngine } from './quests/questEngine.js';
 import { Campaign } from './quests/campaign.js';
 import { victoryPoints, victoryBreakdown, proximityModifiers } from './engine/victory.js';
-import { mulberry32, clamp, dist2, pick } from './util.js';
+import { mulberry32, clamp, lerp, dist2, pick, beginHeavyWork, endHeavyWork } from './util.js';
 import { isHybrid } from './dna.js';
 import { populateWorld } from './generation/populate.js';
 import { assignDropTask as resolveDropTask } from './generation/interact.js';
 import { hashWorldSeed, TRIBE, FAUNA, VISION } from './data/generation.js';
+import { resolveMatch, PATH_AXES } from './data/match.js';
+import { setGenContext } from './generation/pipeline.js';
 import {
   FocusQueue, createAlignment, nudgeAlignment, alignmentLabel, spellPalette,
   buildInfluenceOverlay, refreshInfluenceOverlay, buildLedgerStats,
@@ -30,10 +32,9 @@ import {
 } from './systems.js';
 
 export class Game {
-  constructor({ scene, camera, mode, playerCiv, enemyCiv, settings, onEnd, msg, worldSeed }) {
+  constructor({ scene, camera, mode, playerCiv, enemyCiv, settings, onEnd, msg, worldSeed, match: matchIn }) {
     this.scene = scene;
     this.camera = camera;
-    this.mode = mode; // 'battle' | 'construction'
     this.settings = settings;
     this.onEnd = onEnd;
     this.msg = msg; // (text, worldPos?) => void
@@ -42,17 +43,62 @@ export class Game {
     this.focusQueue = new FocusQueue();
     this.alignment = createAlignment();
 
-    const seed = hashWorldSeed(worldSeed);
+    const match = resolveMatch({
+      ...(matchIn || {}),
+      mode: matchIn?.mode || mode,
+      playerCiv: matchIn?.playerCiv || playerCiv,
+      enemyCiv: matchIn?.enemyCiv || enemyCiv,
+      seed: matchIn?.seed ?? worldSeed,
+      settings,
+    });
+    this.match = match;
+    this.mode = match.mode; // 'battle' | 'construction'
+    this.sides = match.pvp ? ['player', 'enemy'] : ['player'];
+
+    beginHeavyWork();
+    try {
+      this._constructWorld(match);
+    } finally {
+      endHeavyWork();
+    }
+  }
+
+  _constructWorld(match) {
+    const seed = hashWorldSeed(match.seed);
     this.worldSeed = seed;
     this.rng = mulberry32(seed);
-    this.mapShape = pick(this.rng, Object.keys(MAP_SHAPES));
-    this.terrain = new Terrain(scene, seed, this.mapShape, { pvp: mode === 'battle' });
-    this.terrain.fogEnabled = settings.fog && mode === 'battle';
-    this.cycles = new Cycles(scene, seed);
+    this.mapShape = match.terrain || pick(this.rng, Object.keys(MAP_SHAPES));
+    this.terrain = new Terrain(this.scene, seed, this.mapShape, {
+      pvp: match.pvp,
+      worldSize: match.worldSize,
+      seg: match.seg,
+      climate: match.climate,
+      climateBias: match.climateBias,
+    });
+    this.terrain.fogEnabled = this.settings.fog && match.mode === 'battle';
+    this.cycles = new Cycles(this.scene, seed, {
+      dayLen: match.dayLength,
+      weather: match.weather === 'auto' ? undefined : match.weather,
+      lockWeather: match.lockWeather,
+      worldSize: match.worldSize,
+    });
     // Phase 4: the sky answers to the god. Weather picking reads this.
     this.cycles.alignment = this.alignment;
-    this.cycles.particlesEnabled = settings.particles;
+    this.cycles.particlesEnabled = this.settings.particles;
     this.cycles.oceanUniforms = this.terrain.oceanUniforms;
+
+    setGenContext({
+      climate: match.climate,
+      weather: this.cycles.weather,
+      mapSize: match.mapSize,
+      worldSize: match.worldSize,
+      rugged: match.rugged,
+      triMul: match.triMul,
+      dayLength: match.dayLength,
+      dayFrac: this.cycles.dayFrac,
+      era: 'Stone',
+      match,
+    });
 
     // Phase 1 — environmental feedback. Ecology tracks soil fertility and
     // flips biomes between fertile and desert; rivers carve the map and are
@@ -83,10 +129,10 @@ export class Game {
     // AI gods play by the same alignment rules the player does.
     this.enemyAlignment = createAlignment();
 
-    this.influenceOverlay = buildInfluenceOverlay(scene);
+    this.influenceOverlay = buildInfluenceOverlay(this.scene);
     this.influenceOn = false;
 
-    this.civKeys = { player: playerCiv, enemy: enemyCiv };
+    this.civKeys = { player: match.playerCiv, enemy: match.enemyCiv };
     this.state = { player: this.freshState(), enemy: this.freshState() };
     this.creatures = [];
     this.animals = [];
@@ -103,8 +149,12 @@ export class Game {
     this.culture = { player: null, enemy: null };
     this.urges = { player: null, enemy: null };
     this.relations = { stance: 0, label: 'Indifferent', day: -1 };
+    this.paths = {
+      player: { faith: 0.25, war: 0.25, craft: 0.25, nature: 0.25 },
+      enemy: { faith: 0.25, war: 0.25, craft: 0.25, nature: 0.25 },
+    };
 
-    this.timeLeft = mode === 'battle' ? settings.matchlen * 60 : Infinity;
+    this.timeLeft = match.timeLeft;
     this.elapsed = 0;
     this.over = false;
     this._repTimer = 0; this._trainTimer = 0; this._convTimer = 0; this._aiTimer = 3;
@@ -117,14 +167,14 @@ export class Game {
       color: 0xf5c518, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false,
     }));
     this.selRing.visible = false;
-    scene.add(this.selRing);
+    this.scene.add(this.selRing);
     const capGeo = new THREE.RingGeometry(0.56, 0.64, 32);
     capGeo.rotateX(-Math.PI / 2);
     this.selCapRing = new THREE.Mesh(capGeo, new THREE.MeshBasicMaterial({
       color: 0x6a6458, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false,
     }));
     this.selCapRing.visible = false;
-    scene.add(this.selCapRing);
+    this.scene.add(this.selCapRing);
     this.selected = null;
     this._villageTimer = 4;
 
@@ -207,7 +257,7 @@ export class Game {
   groupAITick() {
     const phase = dayPhase(this.cycles.hour);
     const nightish = this.cycles.isNight || phase === 'dusk' || phase === 'evening' || phase === 'night';
-    for (const side of ['player', 'enemy']) {
+    for (const side of this.sides) {
       assignSleepSlots(this, side);
       if (nightish) continue;
       const leader = this.creatures.find(c => c.side === side && (c.cls === 'king' || c.cls === 'queen'));
@@ -239,7 +289,7 @@ export class Game {
       }
     }
     // ranks hold hands: pair nearby idle adults (daytime — night is the fire circle)
-    if (!nightish) for (const side of ['player', 'enemy']) {
+    if (!nightish) for (const side of this.sides) {
       const idle = this.creatures.filter(c =>
         c.side === side && c.lifeStage === 'adult' &&
         (c.task === 'idle' || c.task === 'wander') && !c.held);
@@ -759,15 +809,30 @@ export class Game {
     const pPop = this.popOf('player');
     const ePop = this.popOf('enemy');
     const questLine = this.quests?.hudLine?.() || '';
+    const path = this.dominantPath('player');
     if (this.mode !== 'battle') {
       return {
         mode: this.mode,
         fantasy: 'Tend the island',
-        brief: 'Tend the island. There is no rival and no clock.',
+        brief: 'Tend the island. Shape, create or destroy — there is no rival and no clock.',
         flock: [pPop, 0],
         love: 0,
         conversions: this.state.player.conversions,
         vp: [0, 0],
+        path,
+        questLine,
+      };
+    }
+    if (!this.match?.pvp) {
+      return {
+        mode: this.mode,
+        fantasy: 'Raise a people',
+        brief: `You are god of the ${you}. Shape the island. Judgement comes in ${this.match?.days || '?'} days.`,
+        flock: [pPop, 0],
+        love: 0,
+        conversions: this.state.player.conversions,
+        vp: [victoryPoints(this, 'player'), 0],
+        path,
         questLine,
       };
     }
@@ -779,6 +844,7 @@ export class Game {
       love: this.rivalFaithToward('player'),
       conversions: this.state.player.conversions,
       vp: [victoryPoints(this, 'player'), victoryPoints(this, 'enemy')],
+      path,
       questLine,
     };
   }
@@ -789,7 +855,7 @@ export class Game {
   /** Spawn ResourceNodes on gravel/basalt/limestone once the matching tech is known. */
   spawnRevealedDeposits() {
     this._revealedSpawned = this._revealedSpawned || new Set();
-    for (const side of ['player', 'enemy']) {
+    for (const side of this.sides) {
       for (const spec of this.revealedFor(side)) {
         const key = `${spec.key}:${side}`;
         if (this._revealedSpawned.has(key)) continue;
@@ -853,7 +919,7 @@ export class Game {
    */
   rainfallTick(dt) {
     const strength = this.cycles.weather === 'storm' ? 0.055 : 0.03;
-    const half = WORLD_SIZE / 2;
+    const half = (this.terrain.worldSize || WORLD_SIZE) / 2;
     const step = 16;
     for (let z = -half; z <= half; z += step) {
       for (let x = -half; x <= half; x += step) {
@@ -899,10 +965,12 @@ export class Game {
 
   smashTree(tree) {
     const owner = tree._thrownBy || 'player';
-    this.state[owner].wood += 8;
-    this.trackGather(owner, { food: 0, wood: 8 });
+    const wood = tree.traits?.profit?.wood || 8;
+    this.state[owner].wood += wood;
+    this.trackGather(owner, { food: 0, wood });
     this.removeResource(tree);
-    if (owner === 'player') this.msg('+8 wood from the shattered tree', tree.pos.clone());
+    this.nudgePath(owner, 'war', 0.04, 'smash');
+    if (owner === 'player') this.msg(`+${wood} wood from the shattered tree`, tree.pos.clone());
   }
   claimRelic(relic, side) {
     const i = this.relics.indexOf(relic);
@@ -1239,6 +1307,93 @@ export class Game {
 
   spawnSeedling(x, z, kind = 'oak') {
     this.resources.push(new ResourceNode(this, 'tree', x, z, kind, true));
+    this.nudgePath('player', 'nature', 0.035, 'plant');
+  }
+
+  /**
+   * Cursor wreck: destroy a nearby resource or unfinished building.
+   * Shapes the island by absence — civs feel the wound as a war tilt.
+   */
+  wreckAt(x, z) {
+    const R2 = 9;
+    let best = null, bd = R2, kind = null;
+    for (const r of this.resources) {
+      const d = dist2(r.pos.x, r.pos.z, x, z);
+      if (d < bd) { bd = d; best = r; kind = 'resource'; }
+    }
+    for (const b of this.buildings) {
+      if (b.type === 'campfire') continue;
+      const d = dist2(b.pos.x, b.pos.z, x, z);
+      if (d < bd) { bd = d; best = b; kind = 'building'; }
+    }
+    if (!best) return false;
+    const cost = this.mode === 'battle' ? (best.traits?.cost?.dp ?? 4) : 0;
+    if (this.state.player.dp < cost) { this.msg(`Need ${cost} ✦ to wreck this`); return false; }
+    this.state.player.dp -= cost;
+    if (kind === 'resource') {
+      const profit = best.traits?.profit || {};
+      if (profit.wood) { this.state.player.wood += profit.wood; this.trackGather('player', { wood: profit.wood }); }
+      if (profit.food) { this.state.player.food += profit.food; this.trackGather('player', { food: profit.food }); }
+      if (profit.rock) { this.state.player.rock += profit.rock; this.trackGather('player', { rock: profit.rock }); }
+      if (profit.metal) { this.state.player.metal += profit.metal; this.trackGather('player', { metal: profit.metal }); }
+      this.removeResource(best);
+      this.msg(`Wrecked ${best.kind} (${best.traits?.form || ''})`);
+    } else {
+      this.destroyBuilding(best, null);
+      this.msg(`Razed the ${best.type}`);
+    }
+    this.nudgePath('player', 'war', 0.05, 'wreck');
+    this.nudgePath('player', 'nature', -0.02, 'wreck');
+    return true;
+  }
+
+  reshapeLand(x, z, radius, delta) {
+    this.terrain.deform(x, z, radius, delta);
+    this.terrainEdits++;
+    this.nudgePath('player', delta > 0 ? 'craft' : 'nature', 0.012, 'shape');
+  }
+
+  nudgePath(side, axis, amount, reason) {
+    const p = this.paths[side];
+    if (!p || !PATH_AXES.includes(axis)) return;
+    p[axis] = clamp(p[axis] + amount, 0.02, 1.5);
+    this._pathReason = reason;
+  }
+
+  dominantPath(side) {
+    const p = this.paths[side];
+    if (!p) return 'nature';
+    let best = PATH_AXES[0], v = p[best];
+    for (const k of PATH_AXES) if (p[k] > v) { best = k; v = p[k]; }
+    return best;
+  }
+
+  pathTick(dt) {
+    // Nearby assets leak their bonuses into the flock that lives among them.
+    for (const side of this.sides) {
+      const home = this.homeOf(side);
+      if (!home) continue;
+      const R2 = 38 * 38;
+      for (const r of this.resources) {
+        if (dist2(r.pos.x, r.pos.z, home.pos.x, home.pos.z) > R2) continue;
+        const t = r.traits;
+        if (!t) continue;
+        for (const [k, v] of Object.entries(t.bonuses || {})) {
+          if (PATH_AXES.includes(k)) this.nudgePath(side, k, v * dt * 0.015, 'asset');
+        }
+        for (const [k, v] of Object.entries(t.maluses || {})) {
+          if (PATH_AXES.includes(k)) this.nudgePath(side, k, -v * dt * 0.01, 'asset');
+        }
+      }
+      // Slow decay toward the centre so a single plant doesn't lock the age.
+      const p = this.paths[side];
+      for (const k of PATH_AXES) p[k] = lerp(p[k], 0.25, dt * 0.004);
+    }
+    setGenContext({
+      weather: this.cycles.weather,
+      dayFrac: this.cycles.dayFrac,
+      era: this.eraOf?.('player') || 'Stone',
+    });
   }
 
   focusPlant(x, z, kind, opts = {}) {
@@ -1357,6 +1512,8 @@ export class Game {
   }
 
   spellRain(side, center, faith = 1) {
+    this.nudgePath(side, 'faith', 0.04, 'rain');
+    this.nudgePath(side, 'nature', 0.03, 'rain');
     const bloom = this.hasTech(side, 'lifebloom');
     const radius = 8 + faith * 8;
     const heal = (bloom ? 30 : 15) * faith;
@@ -1436,6 +1593,7 @@ export class Game {
   }
 
   spellLightning(side, pts, faith = 1) {
+    this.nudgePath(side, 'war', 0.05, 'lightning');
     this.lastSmiter = side;
     const a = pts[0], b = pts[pts.length - 1];
     const pal = spellPalette(side === 'player' ? this.alignment : null);
@@ -1500,6 +1658,7 @@ export class Game {
   }
 
   spellFire(side, center, faith = 1) {
+    this.nudgePath(side, 'war', 0.06, 'fire');
     this.lastSmiter = side;
     const mul = (this.hasTech(side, 'stormcalling') ? 1.5 : 1) * faith;
     const blastR = 25 + faith * 20;
@@ -1608,7 +1767,7 @@ export class Game {
     this._roadPlanTimer -= dt;
     if (this._roadPlanTimer <= 0) {
       this._roadPlanTimer = 12;
-      for (const side of ['player', 'enemy']) {
+      for (const side of this.sides) {
         if (this.roads.openRoutes.length < 3) this.planRoads(side);
       }
     }
@@ -1656,7 +1815,7 @@ export class Game {
       e.update(e, dt);
       if (e.ttl <= 0) { this.scene.remove(e.mesh); this.effects.splice(this.effects.indexOf(e), 1); }
     }
-    for (const side of ['player', 'enemy'])
+    for (const side of this.sides)
       for (const k of Object.keys(this.favors[side]))
         this.favors[side][k] = Math.max(0, this.favors[side][k] - dt);
 
@@ -1664,7 +1823,7 @@ export class Game {
     this._incomeTimer -= dt;
     if (this._incomeTimer <= 0) {
       this._incomeTimer = 1;
-      for (const side of ['player', 'enemy']) {
+      for (const side of this.sides) {
         let dp = 0;
         for (const c of this.creatures) if (c.beliefs[side] > 50) dp += 0.2;
         if (this.civOf(side) === 'aztecs') dp *= 1.25;
@@ -1705,7 +1864,7 @@ export class Game {
     if (this._groupT <= 0) { this._groupT = huddle ? 1.1 : 4.5; this.groupAITick(); }
 
     // Divine gather-urges decay; relations drift once per in-game day.
-    for (const side of ['player', 'enemy']) {
+    for (const side of this.sides) {
       const u = this.urges[side];
       if (u) { u.ttl -= dt; if (u.ttl <= 0) this.urges[side] = null; }
     }
@@ -1773,6 +1932,8 @@ export class Game {
     }
 
     this.checkEnd();
+    this._pathT = (this._pathT || 0) - dt;
+    if (this._pathT <= 0) { this._pathT = 1.6; this.pathTick(1.6); }
   }
 
   // fog-of-war memory: enemy structures & monsters remain as ghosts where last seen
@@ -1809,7 +1970,7 @@ export class Game {
   }
 
   reproductionTick() {
-    for (const side of ['player', 'enemy']) {
+    for (const side of this.sides) {
       const home = this.homeOf(side);
       if (!home) continue;
       const st = this.stateOf(side);
@@ -1887,7 +2048,7 @@ export class Game {
   }
 
   trainingTick() {
-    for (const side of ['player', 'enemy']) {
+    for (const side of this.sides) {
       const st = this.stateOf(side);
       const barracks = this.buildings.find(b => b.side === side && b.type === 'barracks' && !b.constructing);
       if (!barracks || st.food < 30) continue;
@@ -1907,7 +2068,7 @@ export class Game {
 
   // the best of each trade earns the Chief title (workers first)
   chiefTick() {
-    for (const side of ['player', 'enemy']) {
+    for (const side of this.sides) {
       const workers = this.creatures.filter(c => c.side === side && c.cls === 'farmer' && c.lifeStage === 'adult');
       if (!workers.length) continue;
       let best = workers[0];
@@ -1945,7 +2106,7 @@ export class Game {
   // ---------------- village plan ----------------
   /** Both flocks start huts, wells and fields on their own when they can afford them. */
   villageTick() {
-    const sides = this.mode === 'battle' ? ['player', 'enemy'] : ['player'];
+    const sides = this.sides;
     for (const side of sides) {
       const home = this.homeOf(side);
       if (!home) continue;
@@ -1987,12 +2148,17 @@ export class Game {
       if (st.techs.agriculture && count('farm') < 2) {
         tryPlace('farm', 7, 15);
       }
+      const path = this.dominantPath(side);
+      if (path === 'war' && count('barracks') < 1) tryPlace('barracks', 8, 16);
+      if (path === 'faith' && count('temple') < 2) tryPlace('temple', 7, 14);
+      if (path === 'craft' && count('forge') < 1) tryPlace('forge', 8, 15);
+      if (path === 'nature' && st.techs.agriculture && count('farm') < 3) tryPlace('farm', 7, 16);
     }
   }
 
   // ---------------- AI god ----------------
   aiGodTick() {
-    if (this.mode !== 'battle') return;
+    if (this.mode !== 'battle' || !this.match?.pvp) return;
     const side = 'enemy';
     const st = this.stateOf(side);
     const home = this.homeOf(side);
@@ -2070,19 +2236,23 @@ export class Game {
   checkEnd() {
     if (this.mode !== 'battle' || this.over) return;
     const pPop = this.popOf('player'), ePop = this.popOf('enemy');
+    const vic = this.match?.victory || { love: true, wrath: true, judgement: true };
+    const pvp = !!this.match?.pvp;
     let result = null;
-    if (ePop === 0 && this.elapsed > 5) {
+    if (pvp && ePop === 0 && this.elapsed > 5) {
       const love = this.state.player.conversions >= 5
         || this.state.player.conversions > this.state.player.kills;
-      result = {
-        won: true,
-        path: love ? 'love' : 'wrath',
-        how: love
-          ? 'The enemy flock now sings your name.'
-          : 'The enemy civilization was exterminated.',
-      };
+      if (love && vic.love) {
+        result = { won: true, path: 'love', how: 'The enemy flock now sings your name.' };
+      } else if (vic.wrath) {
+        result = { won: true, path: 'wrath', how: 'The enemy civilization was exterminated.' };
+      } else if (vic.judgement) {
+        result = { won: true, path: 'judgement', how: 'No rival remains to contest the island.' };
+      } else {
+        result = { won: true, path: love ? 'love' : 'wrath', how: 'No rival remains on the island.' };
+      }
     } else if (pPop === 0 && this.elapsed > 5) {
-      const stolen = this.state.enemy.conversions >= 5;
+      const stolen = pvp && this.state.enemy.conversions >= 5;
       result = {
         won: false,
         path: 'fallen',
@@ -2091,16 +2261,23 @@ export class Game {
           : 'Your civilization has fallen.',
       };
     } else if (this.timeLeft <= 0) {
-      // Judged on 4X victory points (land, population, era, quests, faith)
-      // so cultivating an island is a route to victory, not only winning fights.
-      const pv = victoryPoints(this, 'player'), ev = victoryPoints(this, 'enemy');
+      const pv = victoryPoints(this, 'player');
+      const ev = pvp ? victoryPoints(this, 'enemy') : Math.max(120, pv * 0.45);
+      const won = pvp ? pv >= ev : pv >= ev;
       result = {
-        won: pv >= ev,
+        won,
         path: 'judgement',
-        how: pv >= ev
-          ? `Judgement — the island names you the greater god (${pv} vs ${ev}).`
-          : `Judgement — the rival god outgrew you (${pv} vs ${ev}).`,
-        breakdown: { player: victoryBreakdown(this, 'player'), enemy: victoryBreakdown(this, 'enemy') },
+        how: pvp
+          ? (won
+            ? `Judgement — the island names you the greater god (${pv} vs ${ev}).`
+            : `Judgement — the rival god outgrew you (${pv} vs ${ev}).`)
+          : (won
+            ? `Judgement — your people took root (${pv} VP).`
+            : `Judgement — the island was not enough (${pv} VP).`),
+        breakdown: {
+          player: victoryBreakdown(this, 'player'),
+          enemy: pvp ? victoryBreakdown(this, 'enemy') : victoryBreakdown(this, 'player'),
+        },
       };
     }
     if (result) {

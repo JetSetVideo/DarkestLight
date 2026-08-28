@@ -11,13 +11,21 @@ import { RELIEF as REL, WAVE, VISION } from './data/generation.js';
 import { sculptAltitude, sculptTemperature, sculptHumidity, volcanicField } from './generation/relief.js';
 
 export const WORLD_SIZE = 160;
-export const SEG = 208;
+export const SEG = 128;
 export const WATER_Y = 0; // sea level = altitude 0
 export const MAP_SHAPES = { hexagon: 6, octagon: 8, round: 24, disk: 36, cycle: 48 };
 
 /** Surface terracing only — deep useless layers replaced by the socle. */
 const SURFACE_LAYERS = 4;
 const V = SEG + 1;
+
+/** Live grid of a Terrain instance (map size is a match parameter). */
+export function gridOf(t) {
+  const worldSize = t?.worldSize ?? WORLD_SIZE;
+  const seg = t?.seg ?? SEG;
+  const v = t?.v ?? (seg + 1);
+  return { worldSize, seg, v, WORLD_SIZE: worldSize, SEG: seg, V: v };
+}
 
 const SOCLE_SCALE = 1.07;   // slightly larger footprint than the map
 const SOCLE_TOP = -3.2;     // sits under sea bed / cliffs
@@ -307,6 +315,12 @@ export class Terrain {
     this.seed = seed >>> 0;
     this.shapeName = shapeName || pick(Math.random, Object.keys(MAP_SHAPES));
     this.pvp = !!opts.pvp;
+    this.worldSize = opts.worldSize ?? WORLD_SIZE;
+    this.seg = opts.seg ?? SEG;
+    this.v = this.seg + 1;
+    this.climateKey = opts.climate || 'mixed';
+    this.climateBias = opts.climateBias || { tempBias: 0, humBias: 0, volBias: 0 };
+    const V = this.v;
     this.heights = new Float32Array(V * V);      // altitude; sea = 0
     this.humidity = new Float32Array(V * V);     // 0..1
     this.temperature = new Float32Array(V * V);  // 0..1 cold→hot
@@ -339,8 +353,11 @@ export class Terrain {
     this.recolor();
   }
 
+  _grid() { return gridOf(this); }
+
   /** Regular N-gon signed distance: 0 at center, 1 at edge. */
   _polyDist(x, z, sides, rot) {
+    const { WORLD_SIZE } = this._grid();
     let d = 0;
     for (let i = 0; i < sides; i++) {
       const a = rot + (i / sides) * Math.PI * 2;
@@ -350,6 +367,7 @@ export class Terrain {
   }
 
   _generate(seed) {
+    const { WORLD_SIZE, SEG, V } = this._grid();
     const fbm = makeFBM(seed, 5);
     const fbmRid = makeFBM(seed + 401, 5);   // ridge adversary
     const fbmVal = makeFBM(seed + 811, 4);   // valley adversary
@@ -385,7 +403,7 @@ export class Terrain {
         const valley = fbmVal(i * REL.valleyFreq, j * REL.valleyFreq);
         const clipN = fbmRid(i * REL.clipFreq + 3.1, j * REL.clipFreq);
         const volN = fbmVol(i * 0.08, j * 0.08);
-        const volcanic = volcanicField(x, z, volX, volZ, volN);
+        const volcanic = Math.min(1, volcanicField(x, z, volX, volZ, volN) + (this.climateBias.volBias || 0));
         this.volcanic[k] = volcanic;
         const shaftN = fbmShaft(i * REL.shaftFreq, j * REL.shaftFreq);
         const { alt, rd } = sculptAltitude({
@@ -394,13 +412,17 @@ export class Terrain {
         this.heights[k] = alt;
 
         const tNoise = fbmTemp(i * 0.04, j * 0.04);
-        const temp = sculptTemperature({ z, worldSize: WORLD_SIZE, alt, tNoise, volcanic });
+        const temp = sculptTemperature({
+          z, worldSize: WORLD_SIZE, alt, tNoise, volcanic,
+          tempBias: this.climateBias.tempBias || 0,
+        });
         this.temperature[k] = temp;
 
         const moistBase = fbmHum(i * 0.055, j * 0.055);
         const dryFront = fbmDry(i * 0.09 + 3, j * 0.09);
         const hum = sculptHumidity({
           moistBase, dryFront, ridge, fbmRid, i, j, windX, windZ, rd, alt, volcanic, temp,
+          humBias: this.climateBias.humBias || 0,
         });
         this.humidity[k] = hum;
 
@@ -419,6 +441,7 @@ export class Terrain {
 
   /** Rivers, lakes and inland basins are drinkable; the outer sea is salt. */
   _markInlandFresh() {
+    const { WORLD_SIZE, SEG, V } = this._grid();
     const sides = this._sides || 8;
     const rot = this._rot || 0;
     for (let j = 0; j < V; j++) {
@@ -434,6 +457,7 @@ export class Terrain {
   }
 
   markFreshDisk(x, z, radius) {
+    const { WORLD_SIZE, SEG, V } = this._grid();
     const iC = (x / WORLD_SIZE + 0.5) * SEG;
     const jC = (z / WORLD_SIZE + 0.5) * SEG;
     const r = radius / (WORLD_SIZE / SEG);
@@ -450,6 +474,7 @@ export class Terrain {
    * and the sites where a tribe can later sink a well.
    */
   carveLakes(seed) {
+    const { WORLD_SIZE, SEG, V } = this._grid();
     this.fresh = this.fresh || new Float32Array(V * V);
     this.lakes = [];
     const rng = mulberry32((seed + 9091) >>> 0);
@@ -527,6 +552,7 @@ export class Terrain {
   }
 
   erode(passes) {
+    const { WORLD_SIZE, SEG, V } = this._grid();
     const talus = 0.78;
     for (let p = 0; p < passes; p++) {
       for (let j = 1; j < V - 1; j++) {
@@ -556,6 +582,7 @@ export class Terrain {
 
   /** Lightweight hydraulic: rainfall drains along humidity×slope, deposits silt. */
   hydraulicPass(passes) {
+    const { WORLD_SIZE, SEG, V } = this._grid();
     for (let p = 0; p < passes; p++) {
       for (let j = 1; j < V - 1; j++) {
         for (let i = 1; i < V - 1; i++) {
@@ -601,6 +628,7 @@ export class Terrain {
   }
 
   _buildMeshes(scene) {
+    const { WORLD_SIZE, SEG, V } = this._grid();
     const geo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, SEG, SEG);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position;
@@ -729,6 +757,7 @@ export class Terrain {
   }
 
   idx(x, z) {
+    const { WORLD_SIZE, SEG, V } = this._grid();
     const i = clamp(Math.round((x / WORLD_SIZE + 0.5) * SEG), 0, SEG);
     const j = clamp(Math.round((z / WORLD_SIZE + 0.5) * SEG), 0, SEG);
     return j * V + i;
@@ -741,6 +770,7 @@ export class Terrain {
   getBiomeId(x, z) { return this.biome[this.idx(x, z)]; }
 
   getHeight(x, z) {
+    const { WORLD_SIZE, SEG, V } = this._grid();
     const fi = clamp((x / WORLD_SIZE + 0.5) * SEG, 0, SEG - 0.001);
     const fj = clamp((z / WORLD_SIZE + 0.5) * SEG, 0, SEG - 0.001);
     const i = Math.floor(fi), j = Math.floor(fj);
@@ -787,6 +817,7 @@ export class Terrain {
   }
 
   levelFlat(x, z, radius) {
+    const { WORLD_SIZE, SEG, V } = this._grid();
     const pad = radius * 1.25;
     const iC = (x / WORLD_SIZE + 0.5) * SEG;
     const jC = (z / WORLD_SIZE + 0.5) * SEG;
@@ -813,6 +844,7 @@ export class Terrain {
   }
 
   deform(x, z, radius, delta) {
+    const { WORLD_SIZE, SEG, V } = this._grid();
     const iC = (x / WORLD_SIZE + 0.5) * SEG;
     const jC = (z / WORLD_SIZE + 0.5) * SEG;
     const r = radius / (WORLD_SIZE / SEG);
@@ -840,6 +872,7 @@ export class Terrain {
   }
 
   stampDirt(x, z, radius, amt = 0.8) {
+    const { WORLD_SIZE, SEG, V } = this._grid();
     const iC = (x / WORLD_SIZE + 0.5) * SEG;
     const jC = (z / WORLD_SIZE + 0.5) * SEG;
     const r = radius / (WORLD_SIZE / SEG);
@@ -862,6 +895,7 @@ export class Terrain {
   }
 
   revealFog(x, z, radius, facing = 0, fov = Math.PI * 0.85) {
+    const { WORLD_SIZE, SEG, V } = this._grid();
     if (!this.fogEnabled) return;
     const iC = (x / WORLD_SIZE + 0.5) * SEG;
     const jC = (z / WORLD_SIZE + 0.5) * SEG;
@@ -991,10 +1025,13 @@ const WEATHER_TABLE = [
 ];
 
 export class Cycles {
-  constructor(scene, seed) {
+  constructor(scene, seed, opts = {}) {
     this.scene = scene;
-    this.time = DAY_LEN * 0.3;
-    this.weather = 'sunny';
+    this.dayLen = opts.dayLen || DAY_LEN;
+    this.time = this.dayLen * 0.3;
+    this.weather = opts.weather || 'sunny';
+    this.weatherLocked = !!opts.lockWeather;
+    this.worldSize = opts.worldSize || WORLD_SIZE;
     this.weatherTimer = 20;
     this.wind = 0.15;
     this.windAngle = 0;
@@ -1023,9 +1060,9 @@ export class Cycles {
     const N = 1600;
     const pts = new Float32Array(N * 3);
     for (let i = 0; i < N; i++) {
-      pts[i * 3] = (Math.random() - 0.5) * WORLD_SIZE;
+      pts[i * 3] = (Math.random() - 0.5) * this.worldSize;
       pts[i * 3 + 1] = Math.random() * 32;
-      pts[i * 3 + 2] = (Math.random() - 0.5) * WORLD_SIZE;
+      pts[i * 3 + 2] = (Math.random() - 0.5) * this.worldSize;
     }
     this.rainGeo = new THREE.BufferGeometry();
     this.rainGeo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
@@ -1038,9 +1075,9 @@ export class Cycles {
     const M = 1100;
     const spts = new Float32Array(M * 3);
     for (let i = 0; i < M; i++) {
-      spts[i * 3] = (Math.random() - 0.5) * WORLD_SIZE;
+      spts[i * 3] = (Math.random() - 0.5) * this.worldSize;
       spts[i * 3 + 1] = Math.random() * 28;
-      spts[i * 3 + 2] = (Math.random() - 0.5) * WORLD_SIZE;
+      spts[i * 3 + 2] = (Math.random() - 0.5) * this.worldSize;
     }
     this.snowGeo = new THREE.BufferGeometry();
     this.snowGeo.setAttribute('position', new THREE.BufferAttribute(spts, 3));
@@ -1063,8 +1100,8 @@ export class Cycles {
       }));
       line.userData.phase = Math.random() * Math.PI * 2;
       line.userData.y0 = 4 + Math.random() * 14;
-      line.userData.z0 = (Math.random() - 0.5) * WORLD_SIZE * 0.9;
-      line.userData.x0 = (Math.random() - 0.5) * WORLD_SIZE * 0.9;
+      line.userData.z0 = (Math.random() - 0.5) * this.worldSize * 0.9;
+      line.userData.x0 = (Math.random() - 0.5) * this.worldSize * 0.9;
       scene.add(line);
       this.windLines.push(line);
     }
@@ -1072,12 +1109,12 @@ export class Cycles {
     this.particlesEnabled = true;
   }
 
-  get day() { return Math.floor(this.time / DAY_LEN); }
+  get day() { return Math.floor(this.time / this.dayLen); }
   get seasonIndex() { return Math.floor(this.day / SEASON_DAYS) % 4; }
   get season() { return SEASONS[this.seasonIndex]; }
-  get dayFrac() { return (this.time % DAY_LEN) / DAY_LEN; }
+  get dayFrac() { return (this.time % this.dayLen) / this.dayLen; }
   /**
-   * Hour of the in-game day, 0..24. `time` is elapsed *seconds* (DAY_LEN
+   * Hour of the in-game day, 0..24. `time` is elapsed *seconds* (dayLen
    * seconds per day), so anything reasoning about time-of-day must use this,
    * not `time` directly.
    */
@@ -1111,7 +1148,7 @@ export class Cycles {
     this.sun.target.position.set(0, 0, 0);
 
     this.weatherTimer -= dt;
-    if (this.weatherTimer <= 0) {
+    if (this.weatherTimer <= 0 && !this.weatherLocked) {
       this.weatherTimer = 22 + rng() * 26;
       this.weather = this.pickWeather(rng);
     }
@@ -1192,8 +1229,8 @@ export class Cycles {
         // drift anchors with wind
         line.userData.x0 += windX * dt * 8;
         line.userData.z0 += windZ * dt * 8;
-        if (Math.abs(line.userData.x0) > WORLD_SIZE * 0.55) line.userData.x0 *= -0.9;
-        if (Math.abs(line.userData.z0) > WORLD_SIZE * 0.55) line.userData.z0 *= -0.9;
+        if (Math.abs(line.userData.x0) > this.worldSize * 0.55) line.userData.x0 *= -0.9;
+        if (Math.abs(line.userData.z0) > this.worldSize * 0.55) line.userData.z0 *= -0.9;
         for (let s = 0; s <= this._windSegs; s++) {
           const t = s / this._windSegs;
           const along = (t - 0.5) * len;
@@ -1217,7 +1254,7 @@ export class Cycles {
       for (let i = 0; i < p.count; i++) {
         let y = p.getY(i) - dt * fall;
         let x = p.getX(i) + windX * dt * 22, z = p.getZ(i) + windZ * dt * 22;
-        if (y < 0) { y = 32; x = (Math.random() - 0.5) * WORLD_SIZE; z = (Math.random() - 0.5) * WORLD_SIZE; }
+        if (y < 0) { y = 32; x = (Math.random() - 0.5) * this.worldSize; z = (Math.random() - 0.5) * this.worldSize; }
         p.setXYZ(i, x, y, z);
       }
       p.needsUpdate = true;
@@ -1232,7 +1269,7 @@ export class Cycles {
         let y = p.getY(i) - dt * fall;
         let x = p.getX(i) + (windX * 14 + Math.sin(this.time * 2 + i) * 0.5) * dt;
         let z = p.getZ(i) + windZ * 14 * dt;
-        if (y < 0) { y = 28; x = (Math.random() - 0.5) * WORLD_SIZE; z = (Math.random() - 0.5) * WORLD_SIZE; }
+        if (y < 0) { y = 28; x = (Math.random() - 0.5) * this.worldSize; z = (Math.random() - 0.5) * this.worldSize; }
         p.setXYZ(i, x, y, z);
       }
       p.needsUpdate = true;

@@ -18,7 +18,27 @@ export const pick = (rng, arr) => arr[Math.floor(rng() * arr.length)];
 // Hang guard (debug): main.js stamps __DL_FRAME_T0 each frame; if a single
 // frame exceeds 4s we throw to unwind whatever is spinning, with a full stack.
 const _glob = typeof window !== 'undefined' ? window : globalThis;
+
+/** Pause the hang watchdog around long synchronous jobs (worldgen, populate). */
+export function beginHeavyWork() {
+  _glob.__DL_HEAVY = (_glob.__DL_HEAVY || 0) + 1;
+  _glob.__DL_FRAME_T0 = performance.now();
+}
+export function endHeavyWork() {
+  _glob.__DL_HEAVY = Math.max(0, (_glob.__DL_HEAVY || 1) - 1);
+  // Don't start the 4s clock until the next real frame (rAF stamps it).
+  // Headless tests run many updates in one turn and would otherwise false-hang.
+  if (!_glob.__DL_HEAVY) _glob.__DL_FRAME_T0 = 0;
+}
+export function stampGuard() {
+  _glob.__DL_FRAME_T0 = performance.now();
+}
+
 export function dlGuard(label) {
+  if (_glob.__DL_HEAVY) {
+    _glob.__DL_FRAME_T0 = performance.now();
+    return;
+  }
   const t0 = _glob.__DL_FRAME_T0;
   // A hidden or occluded tab has its rAF throttled or paused, so the frame
   // epoch stops advancing and every subsequent check looks like a 4s hang.

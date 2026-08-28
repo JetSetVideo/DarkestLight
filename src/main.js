@@ -4,6 +4,7 @@ import { Game } from './game.js';
 import { UI } from './ui.js';
 import { CameraRig, GodCursor } from './cursor.js';
 import { CIV_KEYS } from './civs.js';
+import { resolveMatch } from './data/match.js';
 import { detectPlatform, loadKeybinds, buildUserReport } from './platform.js';
 import { Campaign } from './quests/campaign.js';
 import { clamp } from './util.js';
@@ -60,7 +61,7 @@ function setTimeMode(mode) {
 }
 
 const ui = new UI({
-  onStartGame: (mode, civKey, mission, seed) => startGame(mode, civKey, mission, seed),
+  onStartGame: (match) => startGame(match),
   onQuitGame: () => endGame(),
   onSelectTool: (tool) => {
     cursor.tool = tool;
@@ -105,23 +106,35 @@ const cursor = new GodCursor({
   msg: (t) => ui.msg(t),
 });
 
-function startGame(mode, playerCiv, mission = null, worldSeed = '') {
+function startGame(matchOrMode, playerCiv, mission = null, worldSeed = '') {
+  const match = typeof matchOrMode === 'object' && matchOrMode
+    ? matchOrMode
+    : resolveMatch({
+      mode: matchOrMode,
+      playerCiv,
+      seed: worldSeed,
+      settings: ui.settings,
+    });
   endGame();
   ui.saveSettings?.();
   // Game construction is a legitimately long synchronous job (worldgen,
   // populate) run from a click handler, not from inside the rAF loop. The
-  // dlGuard watchdog measures against the last frame epoch, which is stale
-  // here — and staler still in a throttled/background tab — so it would
-  // otherwise throw a spurious DL-HANG. Re-stamp before we begin.
+  // hang watchdog is paused for the duration (beginHeavyWork in Game).
   window.__DL_FRAME_T0 = performance.now();
-  const enemies = CIV_KEYS.filter(k => k !== playerCiv);
-  const enemyCiv = enemies[(Math.random() * enemies.length) | 0];
+  const enemies = CIV_KEYS.filter(k => k !== match.playerCiv);
+  if (!match.enemyCiv || match.enemyCiv === match.playerCiv) {
+    match.enemyCiv = enemies[(Math.random() * enemies.length) | 0];
+  }
   renderer.shadowMap.enabled = ui.settings.shadows;
 
   game = new Game({
-    scene, camera, mode, playerCiv, enemyCiv,
+    scene, camera,
+    mode: match.mode,
+    playerCiv: match.playerCiv,
+    enemyCiv: match.enemyCiv,
     settings: ui.settings,
-    worldSeed,
+    worldSeed: match.seed,
+    match,
     msg: (t, pos) => ui.msg(t, pos),
     onEnd: (result) => {
       // Story mode: finishing every quest in the manifest unlocks the next
@@ -232,9 +245,12 @@ if (params.get('clicktest')) {
     setTimeout(() => {
       document.querySelector('#civ-list .civ-btn')?.click();
       setTimeout(() => {
-        const hudHidden = document.getElementById('hud').classList.contains('hidden');
-        console.log(`[clicktest] mode=${params.get('clicktest')} hudVisible=${!hudHidden} game=${game ? game.mode : 'none'}`);
-      }, 1500);
+        document.getElementById('btn-setup-start')?.click();
+        setTimeout(() => {
+          const hudHidden = document.getElementById('hud').classList.contains('hidden');
+          console.log(`[clicktest] mode=${params.get('clicktest')} hudVisible=${!hudHidden} game=${game ? game.mode : 'none'}`);
+        }, 1500);
+      }, 300);
     }, 300);
   }, 300);
 }

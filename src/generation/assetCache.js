@@ -55,18 +55,33 @@ export class AssetLibrary {
     if (!kind) throw new Error(`Unknown asset kind: ${spec.kind}`);
 
     const image = await this.imagen.concept(spec);
+    const { runPipeline } = await import('./pipeline.js');
+    let built;
+    try {
+      built = runPipeline(image, spec);
+    } catch (err) {
+      // A failed gate keeps the caller on the procedural mesh; we still
+      // produce a geometry so tests and opt-in generation have something.
+      console.warn('[pipeline]', err?.message || err);
+      built = imageToGeometry(image, {
+        depth: spec.depth ?? kind.depth,
+        targetTris: spec.targetTris ?? kind.targetTris,
+        size: spec.size ?? 1.0,
+      });
+    }
 
     const geometries = [];
-    let palette = [];
-    let stats = null;
-    for (const level of this.levels) {
+    let palette = built.palette || [];
+    let stats = built.stats;
+    geometries.push(built.geometry);
+    for (let i = 1; i < this.levels.length; i++) {
+      const level = this.levels[i];
       const r = imageToGeometry(image, {
         depth: spec.depth ?? kind.depth,
         targetTris: Math.max(24, Math.round((spec.targetTris ?? kind.targetTris) * level.budget)),
         size: spec.size ?? 1.0,
       });
       geometries.push(r.geometry);
-      if (!stats) { stats = r.stats; palette = r.palette; }
     }
 
     // One cel-shaded material per asset, shared by every instance and LOD.
@@ -75,7 +90,7 @@ export class AssetLibrary {
       flatShading: true,
     }));
 
-    const entry = { key, spec, geometries, material, palette, stats, image };
+    const entry = { key, spec, geometries, material, palette, stats, image, pipeline: built.pipeline };
     this.entries.set(key, entry);
     this.stats.built++;
     return entry;
@@ -104,6 +119,9 @@ export class AssetLibrary {
     });
 
     this.stats.instances++;
+    if (entry.pipeline) {
+      import('./pipeline.js').then(({ attachInteraction }) => attachInteraction(lod, entry.pipeline));
+    }
     return lod;
   }
 

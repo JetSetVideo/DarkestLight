@@ -26,13 +26,13 @@ export function sculptAltitude({ plate, ridge, valley, d, pvp, x, z, fbm, clipN,
   return { alt, rd };
 }
 
-export function sculptTemperature({ z, worldSize, alt, tNoise, volcanic }) {
+export function sculptTemperature({ z, worldSize, alt, tNoise, volcanic, tempBias = 0 }) {
   const lat = clamp(0.5 - z / worldSize, 0, 1);
   const lapse = clamp(alt / 14, 0, 1);
-  return clamp(C.tempBase + lat * C.tempLat + tNoise * C.tempNoise - lapse * C.lapse + volcanic * C.volHeat, 0, 1);
+  return clamp(C.tempBase + lat * C.tempLat + tNoise * C.tempNoise - lapse * C.lapse + volcanic * C.volHeat + tempBias, 0, 1);
 }
 
-export function sculptHumidity({ moistBase, dryFront, ridge, fbmRid, i, j, windX, windZ, rd, alt, volcanic, temp }) {
+export function sculptHumidity({ moistBase, dryFront, ridge, fbmRid, i, j, windX, windZ, rd, alt, volcanic, temp, humBias = 0 }) {
   const gx = (ridge - fbmRid((i - 1) * R.ridgeFreq, j * R.ridgeFreq));
   const gz = (ridge - fbmRid(i * R.ridgeFreq, (j - 1) * R.ridgeFreq));
   const orographic = clamp(-(gx * windX + gz * windZ) * C.oroGain, C.oroMin, C.oroMax);
@@ -40,7 +40,8 @@ export function sculptHumidity({ moistBase, dryFront, ridge, fbmRid, i, j, windX
   const shoreBoost = alt < 1.5 && alt > -0.5 ? C.shoreMoist : 0;
   let hum = moistBase * C.humBase + orographic + riverBoost + shoreBoost
     - dryFront * dryFront * C.dryFront * (1 - moistBase)
-    + volcanic * -C.volDry;
+    + volcanic * -C.volDry
+    + humBias;
   hum = clamp(hum, 0, 1);
   hum *= lerp(C.coldHold, 1, temp * 0.5 + 0.5);
   return hum;

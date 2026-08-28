@@ -10,6 +10,8 @@ import { dnaString, dnaLociTable } from './entities.js';
 import { GENES } from './dna.js';
 import { fmtTime } from './util.js';
 import { WEATHER_META } from './world.js';
+import { resolveMatch, loadMatchDraft, saveMatchDraft } from './data/match.js';
+import { traitsHtml } from './generation/traits.js';
 import {
   detectPlatform, loadKeybinds, saveKeybinds, resetKeybinds,
   buildUserReport, downloadReport, KEYBIND_LABELS,
@@ -31,6 +33,7 @@ export class UI {
     this.keybinds = loadKeybinds(this.platform.layout);
     this._listeningBind = null;
     this._pendingMode = null;
+    this._pickedCiv = 'franks';
     this._galleryBuilt = false;
     this._inspected = null;
     this._logEntries = [];
@@ -74,12 +77,27 @@ export class UI {
       b.style.setProperty('--civcolor', '#' + civ.color.toString(16).padStart(6, '0'));
       b.title = civ.desc;
       b.onclick = () => {
-        this.hideCivSelect();
-        const seed = $('map-seed')?.value?.trim() || '';
-        this.onStartGame(this._pendingMode, key, null, seed);
+        this._pickedCiv = key;
+        list.querySelectorAll('.civ-btn').forEach(el => el.classList.toggle('picked', el === b));
       };
+      if (key === this._pickedCiv) b.classList.add('picked');
       list.appendChild(b);
     }
+
+    $('btn-setup-start')?.addEventListener('click', () => {
+      const match = this.collectMatch();
+      if (!match) return;
+      this.hideCivSelect();
+      this.onStartGame(match);
+    });
+    $('setup-daylen')?.addEventListener('input', (e) => {
+      const el = $('setup-daylen-val');
+      if (el) el.textContent = `${e.target.value}s`;
+    });
+    $('setup-days')?.addEventListener('input', (e) => {
+      const el = $('setup-days-val');
+      if (el) el.textContent = e.target.value;
+    });
 
     // civ filter options in Lexicon
     const fc = $('filter-civ');
@@ -253,15 +271,70 @@ export class UI {
     this.showScreen(null);
     $('hud').classList.remove('hidden');
   }
-  // choosing a mode swaps the menu buttons for the civ picker (with Cancel)
+  // choosing a mode swaps the menu buttons for the match setup (with Cancel)
   showCivSelect(mode) {
     this._pendingMode = mode;
     $('menu-buttons').classList.add('hidden');
     $('civ-select').classList.remove('hidden');
+    this.fillMatchForm(mode);
+    const battle = mode === 'battle';
+    $('setup-ai-row')?.classList.toggle('hidden', !battle);
+    $('setup-days-row')?.classList.toggle('hidden', !battle);
+    $('setup-victory')?.classList.toggle('hidden', !battle);
+    const start = $('btn-setup-start');
+    if (start) start.textContent = battle ? 'Begin battle' : 'Begin';
   }
   hideCivSelect() {
     $('civ-select').classList.add('hidden');
     $('menu-buttons').classList.remove('hidden');
+  }
+
+  fillMatchForm(mode) {
+    const d = loadMatchDraft();
+    const set = (id, val) => { const el = $(id); if (el) el.value = val; };
+    set('setup-size', d.mapSize);
+    set('setup-terrain', d.terrain);
+    set('setup-climate', d.climate);
+    set('setup-ai', String(mode === 'construction' ? 0 : d.aiCount));
+    set('setup-weather', d.weather);
+    const lock = $('setup-lockwx'); if (lock) lock.checked = !!d.lockWeather;
+    set('setup-daylen', d.dayLength);
+    const dlv = $('setup-daylen-val'); if (dlv) dlv.textContent = `${d.dayLength}s`;
+    set('setup-days', Number.isFinite(d.days) ? d.days : 20);
+    const dv = $('setup-days-val'); if (dv) dv.textContent = String(Number.isFinite(d.days) ? d.days : 20);
+    const love = $('setup-vic-love'); if (love) love.checked = d.victory.love !== false;
+    const wrath = $('setup-vic-wrath'); if (wrath) wrath.checked = d.victory.wrath !== false;
+    const jud = $('setup-vic-judgement'); if (jud) jud.checked = d.victory.judgement !== false;
+    if (d.seed) set('map-seed', d.seed);
+    this._pickedCiv = d.playerCiv || this._pickedCiv;
+    document.querySelectorAll('#civ-list .civ-btn').forEach((el, i) => {
+      el.classList.toggle('picked', CIV_KEYS[i] === this._pickedCiv);
+    });
+  }
+
+  collectMatch() {
+    const mode = this._pendingMode || 'battle';
+    const raw = {
+      mode,
+      playerCiv: this._pickedCiv || 'franks',
+      mapSize: $('setup-size')?.value,
+      terrain: $('setup-terrain')?.value,
+      climate: $('setup-climate')?.value,
+      aiCount: mode === 'construction' ? 0 : parseInt($('setup-ai')?.value || '1', 10),
+      weather: $('setup-weather')?.value,
+      lockWeather: !!$('setup-lockwx')?.checked,
+      dayLength: parseInt($('setup-daylen')?.value || '60', 10),
+      days: parseInt($('setup-days')?.value || '20', 10),
+      seed: $('map-seed')?.value?.trim() || '',
+      victory: {
+        love: !!$('setup-vic-love')?.checked,
+        wrath: !!$('setup-vic-wrath')?.checked,
+        judgement: !!$('setup-vic-judgement')?.checked,
+      },
+    };
+    const match = resolveMatch(raw);
+    saveMatchDraft(match);
+    return match;
   }
 
   // ---------------- messages & chronicle ----------------
@@ -349,13 +422,19 @@ export class UI {
     const scoreEl = $('hud-score');
     if (goalEl) goalEl.textContent = loop.fantasy || (game.mode === 'battle' ? 'Be their god' : 'Tend the island');
     if (flockEl) {
-      flockEl.textContent = game.mode === 'battle'
+      flockEl.textContent = game.mode === 'battle' && game.match?.pvp
         ? `Flock ${loop.flock?.[0] ?? 0} vs ${loop.flock?.[1] ?? 0}`
         : `Flock ${loop.flock?.[0] ?? game.popOf('player')}`;
     }
+    const pathEl = $('hud-path');
+    if (pathEl) {
+      const p = loop.path || game.dominantPath?.('player') || 'nature';
+      pathEl.textContent = `Path ${p}`;
+      pathEl.title = 'The path your people are taking — shaped by what you plant, wreck and raise';
+    }
     const loveWrap = $('hud-love-wrap');
     if (loveEl) {
-      if (game.mode === 'battle') {
+      if (game.mode === 'battle' && game.match?.pvp) {
         const pct = Math.round((loop.love || 0) * 100);
         loveEl.textContent = `Love ${pct}%`;
         loveEl.classList.toggle('hot', pct >= 45);
@@ -366,11 +445,15 @@ export class UI {
     }
     if (questEl) questEl.textContent = loop.questLine || (game.mode === 'battle' ? '—' : 'No clock · shape freely');
     if (scoreEl) {
-      if (game.mode === 'battle') {
+      if (game.mode === 'battle' && game.match?.pvp) {
         const [pv, ev] = loop.vp || [0, 0];
         scoreEl.textContent = `VP ${pv}–${ev}`;
         scoreEl.classList.toggle('ahead', pv > ev);
         scoreEl.classList.toggle('behind', pv < ev);
+      } else if (game.mode === 'battle') {
+        const [pv] = loop.vp || [0];
+        scoreEl.textContent = `VP ${pv}`;
+        scoreEl.classList.remove('ahead', 'behind');
       } else {
         scoreEl.textContent = '';
         scoreEl.classList.remove('ahead', 'behind');
@@ -510,6 +593,7 @@ export class UI {
             ${xpLine ? `<div class="xp-row">${xpLine}</div>` : ''}
             ${carryBits.length ? kv('Carrying', carryBits.join(' ')) : ''}
             ${kv('Doing', ent.task === 'sleep' ? 'sleeping' : ent.task)}
+            ${ent.traits ? traitsHtml(ent.traits) : ''}
           </div>
         </div>
         <details class="fold" data-fold="faith">
@@ -580,6 +664,7 @@ export class UI {
         <div style="font-size:13px;color:var(--dim)">“${def.intent}”</div>
         <h4>Condition</h4>${bar(ent.hp / ent.maxHp)}
         ${kv('HP', `${Math.ceil(ent.hp)}/${ent.maxHp}`)}
+        ${ent.traits ? traitsHtml(ent.traits) : ''}
         <h4>Depends on it</h4>
         ${deps.length ? deps.map(c => `<div class="ach done">${c.name} — ${CLASSES[c.cls].name}, ${c.task}</div>`).join('') : '<div class="ach">no one right now</div>'}`;
     } else if (ent instanceof Monster) {
@@ -595,13 +680,15 @@ export class UI {
       el.innerHTML = `
         <h3>${ent.type[0].toUpperCase() + ent.type.slice(1)}</h3>
         ${kv('Behavior', behavior)}
-        ${kv('HP', Math.ceil(ent.hp))}`;
+        ${kv('HP', Math.ceil(ent.hp))}
+        ${ent.traits ? traitsHtml(ent.traits) : ''}`;
     } else if (ent instanceof ResourceNode) {
       el.innerHTML = `
         <h3>${ent.kind[0].toUpperCase() + ent.kind.slice(1)}</h3>
         ${kv('Yields', ent.yields)}
         ${ent.kind === 'tree' ? kv('Growth', Math.round(ent.growth / 1.35 * 100) + '%') + kv('Grains', ent.grains || '—') : ''}
         ${kv('Remaining', Math.ceil(ent.amount))}
+        ${ent.traits ? traitsHtml(ent.traits) : ''}
         <button class="hbtn" id="urge-node" style="margin-top:10px">Urge tribe to harvest (8 ✦)</button>`;
       $('urge-node')?.addEventListener('click', () => {
         game.urgeGather('player', ent.yields, { node: ent, x: ent.pos.x, z: ent.pos.z });

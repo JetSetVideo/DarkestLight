@@ -22,7 +22,31 @@ body { font-family: "Avenir Next", "Segoe UI", system-ui, sans-serif; color: var
 }
 .hidden { display: none !important; }
 
-.menu-box { text-align: center; max-width: 640px; padding: 40px; }
+.menu-box { text-align: center; max-width: 720px; padding: 40px; }
+.setup-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px;
+  text-align: left; margin: 8px 0 18px; max-width: 560px; margin-left: auto; margin-right: auto;
+}
+.setup-grid label {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  font-size: 13px; color: var(--text);
+}
+.setup-grid select, .setup-grid input[type=text] {
+  background: transparent; border: 1px solid var(--line); color: var(--text);
+  padding: 5px 8px; font-family: inherit; min-width: 120px;
+}
+.setup-grid input[type=range] { width: 90px; accent-color: var(--gold); }
+.setup-check { justify-content: flex-start !important; }
+.setup-span { grid-column: 1 / -1; }
+.setup-victory {
+  grid-column: 1 / -1; border: 1px solid var(--line); padding: 8px 12px;
+  display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center;
+}
+.setup-victory legend { color: var(--gold); letter-spacing: 1px; font-size: 11px; text-transform: uppercase; }
+.setup-victory label { font-size: 13px; display: flex; gap: 6px; align-items: center; }
+.civ-btn.picked { border-color: var(--gold); background: rgba(232,192,100,.1); color: var(--gold); }
+.bonus { color: #8fd18f; }
+.malus { color: #d18f8f; }
 .title {
   font-size: 72px; letter-spacing: 2px; font-weight: 200; color: var(--gold);
   text-shadow: 0 0 40px rgba(232,192,100,.35);

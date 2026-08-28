@@ -866,6 +866,7 @@ export function buildBuilding(type, civKey) {
     era: civ.era || 'bronze',
     material: type === 'forge' ? 'stone' : 'timber',
     size: 1,
+    climate: civ.climate,
   });
   return g;
 }

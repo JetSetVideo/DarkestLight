@@ -7,10 +7,8 @@
 //
 // scoreOf() is left intact; this sits alongside it and is what checkEnd()
 // consults, so existing callers and saves are unaffected.
-import { SEG, WORLD_SIZE, WATER_Y } from '../world.js';
+import { gridOf, WATER_Y } from '../world.js';
 import { eraOf, ERAS } from '../ai/crafting.js';
-
-const V = SEG + 1;
 
 /** Weight of each victory category. Tuned so no single axis dominates. */
 export const VP_WEIGHTS = {
@@ -34,6 +32,7 @@ const FAITH_BUILDINGS = new Set(['temple', 'campfire']);
  */
 export function landControl(game, side, stride = 8) {
   const terrain = game.terrain;
+  const { SEG, WORLD_SIZE, V } = gridOf(terrain);
   const mine = game.buildings.filter((b) => b.side === side);
   if (!mine.length) return 0;
 

@@ -7,9 +7,7 @@
 //
 // Same active-grid discipline as Ecology — a flat Uint8 per cell, no per-frame
 // sweeps, O(1) lookups on the movement hot path.
-import { SEG, WORLD_SIZE, WATER_Y } from '../world.js';
-
-const V = SEG + 1;
+import { gridOf, WATER_Y } from '../world.js';
 
 /** Speed multiplier on a fully paved cell. */
 export const ROAD_SPEED_MUL = 1.38;
@@ -19,6 +17,7 @@ export const PAVE_COST_WOOD = 1;
 export class RoadNetwork {
   constructor(terrain) {
     this.terrain = terrain;
+    const { V } = gridOf(terrain);
     /** Pave quality 0..255 per cell (0 = unpaved). */
     this.paved = new Uint8Array(V * V);
     // Terrain.recolor tints paved cells; share the buffer so it can read it.
@@ -29,6 +28,7 @@ export class RoadNetwork {
   }
 
   idxAt(x, z) {
+    const { SEG, WORLD_SIZE, V } = gridOf(this.terrain);
     const i = Math.round((x / WORLD_SIZE + 0.5) * SEG);
     const j = Math.round((z / WORLD_SIZE + 0.5) * SEG);
     if (i < 0 || i > SEG || j < 0 || j > SEG) return -1;
@@ -54,6 +54,7 @@ export class RoadNetwork {
 
   /** Lay pavement in a brush around a point. */
   pave(x, z, radius = 1.6, strength = 1) {
+    const { SEG, WORLD_SIZE, V } = gridOf(this.terrain);
     const iC = (x / WORLD_SIZE + 0.5) * SEG;
     const jC = (z / WORLD_SIZE + 0.5) * SEG;
     const r = Math.max(1e-3, radius / (WORLD_SIZE / SEG));

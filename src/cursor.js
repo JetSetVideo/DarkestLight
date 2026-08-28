@@ -24,6 +24,8 @@ export class CameraRig {
     if (binds) this.binds = { ...this.binds, ...binds };
   }
   update(dt, speedMul, terrain) {
+    const half = (terrain?.worldSize ?? 160) * 0.53;
+    this._half = half;
     const sp = 30 * speedMul * (this.dist / 42);
     const fwd = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     const right = new THREE.Vector3(fwd.z, 0, -fwd.x);
@@ -32,8 +34,8 @@ export class CameraRig {
     if (this.keys[b.panBack] || this.keys['arrowdown']) this.target.addScaledVector(fwd, sp * dt);
     if (this.keys[b.panLeft] || this.keys['arrowleft']) this.target.addScaledVector(right, -sp * dt);
     if (this.keys[b.panRight] || this.keys['arrowright']) this.target.addScaledVector(right, sp * dt);
-    this.target.x = clamp(this.target.x, -85, 85);
-    this.target.z = clamp(this.target.z, -85, 85);
+    this.target.x = clamp(this.target.x, -half, half);
+    this.target.z = clamp(this.target.z, -half, half);
     if (terrain) this.target.y = Math.max(terrain.getHeight(this.target.x, this.target.z), 0);
     const off = new THREE.Vector3(
       Math.sin(this.yaw) * Math.cos(this.pitch),
@@ -54,10 +56,11 @@ export class CameraRig {
     const fwd = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     const right = new THREE.Vector3(fwd.z, 0, -fwd.x);
     // opposite of drag on X (and Y → depth) = grab-the-map feel
+    const half = this._half ?? 85;
     this.target.addScaledVector(right, -dx * sp);
     this.target.addScaledVector(fwd, -dy * sp);
-    this.target.x = clamp(this.target.x, -85, 85);
-    this.target.z = clamp(this.target.z, -85, 85);
+    this.target.x = clamp(this.target.x, -half, half);
+    this.target.z = clamp(this.target.z, -half, half);
   }
   rotate(dx, dy) {
     this.yaw -= dx * 0.005;
@@ -295,6 +298,13 @@ export class GodCursor {
         this.terraforming = true;
         this.terraformAt(e, 0.016);
         break;
+      case 'wreck': {
+        const p = this.groundPoint(e);
+        if (p) {
+          if (!game.wreckAt(p.x, p.z)) this.msg('Nothing to wreck here — click a tree, rock or building');
+        }
+        break;
+      }
       case 'river': {
         // Grab the nearest watercourse control point; the drag in onMove
         // re-routes it, and the release in onUp settles the channel.
@@ -601,7 +611,9 @@ export class GodCursor {
       if (st.dp < cost) { this.msg('Not enough ✦ to reshape the land'); this.terraforming = false; return; }
       st.dp -= cost;
     }
-    game.terrain.deform(p.x, p.z, 5, (this.tool === 'dig' ? -1 : 1) * 7 * dt);
+    const delta = (this.tool === 'dig' ? -1 : 1) * 7 * dt;
+    if (game.reshapeLand) game.reshapeLand(p.x, p.z, 5, delta);
+    else game.terrain.deform(p.x, p.z, 5, delta);
   }
 
   drawTrail() {
